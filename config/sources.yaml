@@ -1,0 +1,111 @@
+app:
+  database_path: data/tenders.db
+  user_agent: "TenderRadarBot/0.1 (+mailto:procurement-intel@example.com)"
+  timezone: "Asia/Kolkata"
+  request_delay_seconds: 1.0
+  snapshot_dir: snapshots
+  keep_raw_snapshots: true
+  enrichment:
+    llm:
+      enabled: false
+      model: gpt-4o-mini
+  documents:
+    enabled: true
+    cache_dir: data/documents
+    max_download_mb: 40
+    max_pages_per_pdf: 60
+    max_archive_members: 40
+    ocr:
+      enabled: true
+      engine: rapidocr
+      min_chars_per_page: 100   # below this a page is treated as scanned
+      max_pages: 8              # cost cap: OCR is ~10-20s per page on CPU
+      dpi: 200
+    summary:
+      max_words: 300
+      llm:
+        enabled: false          # off -> deterministic regex + extractive summary
+        model: gpt-4o-mini
+  translation:
+    enabled: true
+    backend: argos            # none | glossary | argos (offline model) | llm
+    source_lang: it
+    target_lang: en
+
+sources:
+  # ---------------------------------------------------------------------------
+  # Static server-rendered HTML table. robots.txt allows this path.
+  # ---------------------------------------------------------------------------
+  - id: exxonmobil_mozambique_eoi
+    name: "ExxonMobil Mozambique - Expressions of Interest"
+    url: "https://corporate.exxonmobil.com/locations/mozambique/expressions-of-interest"
+    adapter: http
+    parser: exxonmobil_mozambique
+    org_type: corporate
+    sector: oil_and_gas
+    country: MZ
+    language: en
+    schedule: "0 6 * * *"
+    respect_robots: true
+    tags: [eoi, upstream, lng]
+    http:
+      timeout: 30
+      headers:
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+        Accept-Language: "en-GB,en;q=0.9"
+
+  # ---------------------------------------------------------------------------
+  # JS-rendered behind F5/Volterra bot defence. Both a plain HTTP call and an
+  # in-page fetch() of the documented .ajax endpoint return an empty 200, so we
+  # drive the portal's own search form and read the HTML it renders.
+  # ---------------------------------------------------------------------------
+  - id: enispace_bandi_gara
+    name: "eniSpace - Bandi di Gara"
+    url: "https://enispace.eni.com/it_IT/bandidigara.page"
+    adapter: browser
+    parser: enispace
+    org_type: corporate
+    sector: oil_and_gas
+    country: IT
+    language: it
+    schedule: "30 6 * * *"
+    respect_robots: false   # site publishes no robots.txt (404)
+    tags: [bandi, procurement]
+    browser:
+      headless: true
+      locale: "it-IT"
+      wait_until: domcontentloaded
+      wait_ms: 3000
+      timeout_ms: 60000
+      accept_cookies_selectors:
+        - "#onetrust-accept-btn-handler"
+        - "button:has-text('Accetta')"
+        - "button:has-text('Accetto')"
+      click_selectors:
+        - "input[value='Cerca']"   # submits the unfiltered search -> all bandi
+      wait_after_click_ms: 8000
+      wait_for_selector: ".aq-card"
+      capture_url_pattern: ".ajax"
+      # Tried first; currently blocked by the bot defence, kept for when it isn't.
+      xhr_url: "https://enispace.eni.com/it_IT/collabora/1580137771893.ajax?descrizione=&operazione=ricercaBandi"
+      xhr_headers:
+        X-Requested-With: "XMLHttpRequest"
+        Accept: "application/json, text/javascript, */*; q=0.01"
+    parse:
+      card_selector: ".aq-card"
+
+  # ---------------------------------------------------------------------------
+  # Template for adding a new portal: copy, edit, restart the scheduler.
+  # No code change is needed unless the site needs a brand-new parser.
+  # ---------------------------------------------------------------------------
+  # - id: my_new_portal
+  #   name: "Some Government e-Procurement Portal"
+  #   url: "https://example.gov/tenders"
+  #   adapter: http            # http | browser
+  #   parser: generic_table    # see tender_radar/parsers/registry.py
+  #   org_type: government     # government | semi_government | public_sector |
+  #                            # private_sector | epc | corporate
+  #   country: IN
+  #   language: en
+  #   schedule: "0 */6 * * *"
+  #   enabled: false
